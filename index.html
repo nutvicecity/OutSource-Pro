@@ -91,6 +91,8 @@
   .copy .imgs { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 8mm; width: 100%; min-height: 0; }
   .copy .imgs img { max-width: 100%; object-fit: contain; }
   .copy .imgs.n1 img { max-height: 205mm; }
+  .copy .imgs.xtra { justify-content: center; }
+  .copy .imgs.xtra img { max-height: 268mm; }
   .copy .imgs.n2 img { max-height: 100mm; }
   .copy .imgs.n3 img { max-height: 66mm; }
   .copy .imgs.idc img { width: 85.6mm; max-height: 60mm; }
@@ -175,6 +177,7 @@ const DOCS = [
   { key: 'idcard', label: 'สำเนาบัตรประชาชน', hint: 'พิมพ์ขนาดเท่าบัตรจริง' },
   { key: 'bank', label: 'สำเนาหน้าแรก Book Bank', hint: 'หน้าที่มีชื่อและเลขบัญชี' },
 ];
+const EXTRA = { key: 'extra', label: 'เอกสารเพิ่มเติม (TOR)', hint: 'ไม่บังคับ – ใส่เฉพาะคนที่ใช้ TOR พิเศษ' };
 const AGENCIES = ['สป', 'ยุทธศาสฯ', 'กองการประปา', 'กองการศึกษา', 'กองสาธาฯ', 'กองสวัสดิการฯ', 'กองช่าง', 'กองคลัง'];
 let agFilter = ''; // '' = ทุกกอง
 const TH_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
@@ -213,10 +216,42 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 
 function newPerson() {
   return { id: uid(), name: '', position: '', agency: '', supervisor: '', supervisorPos: '',
-           task: '', certify: true, docs: { house: [], idcard: [], bank: [] } };
+           task: '', certify: true, docs: { house: [], idcard: [], bank: [], extra: [] } };
 }
 
 /* ================= ย่อรูปก่อนเก็บ (ประหยัดพื้นที่) ================= */
+function loadScript(src) {
+  return new Promise((res, rej) => {
+    if (document.querySelector(`script[src="${src}"]`)) return res();
+    const sc = document.createElement('script'); sc.src = src; sc.onload = res; sc.onerror = () => rej(new Error('โหลดตัวอ่าน PDF ไม่สำเร็จ'));
+    document.head.appendChild(sc);
+  });
+}
+// แปลง PDF ทุกหน้าเป็นรูป (ใช้ pdf.js แบบไม่ใช้ worker แยก)
+async function pdfToDataURLs(file) {
+  const base = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
+  await loadScript(base + 'pdf.worker.min.js');
+  await loadScript(base + 'pdf.min.js');
+  const lib = window.pdfjsLib;
+  lib.GlobalWorkerOptions.workerSrc = base + 'pdf.worker.min.js';
+  const busy = $('#busy'); busy.querySelector('div').textContent = '⏳ กำลังอ่านไฟล์ PDF…'; busy.classList.add('on');
+  try {
+    const pdf = await lib.getDocument({ data: new Uint8Array(await file.arrayBuffer()) }).promise;
+    const out = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      $('#busyMsg').textContent = `หน้า ${i} / ${pdf.numPages}`;
+      const page = await pdf.getPage(i);
+      const v0 = page.getViewport({ scale: 1 });
+      const vp = page.getViewport({ scale: Math.min(3, 1700 / Math.max(v0.width, v0.height)) });
+      const c = document.createElement('canvas'); c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      await page.render({ canvasContext: g, viewport: vp }).promise;
+      out.push(c.toDataURL('image/jpeg', 0.88));
+    }
+    return out;
+  } finally { busy.classList.remove('on'); busy.querySelector('div').textContent = '⏳ กำลังสร้างไฟล์ PDF…'; $('#busyMsg').textContent = ''; }
+}
+
 function fileToDataURL(file, maxSide = 2000) {
   return new Promise((res, rej) => {
     const fr = new FileReader();
@@ -295,6 +330,21 @@ function yearOptions() {
   return o;
 }
 
+function docTile(p, d, extra = false) {
+  const imgs = p.docs[d.key] || [];
+  return `<div class="doc ${imgs.length ? 'has' : ''}" ${extra ? 'style="margin-bottom:12px"' : ''}>
+    <h3>${d.label}</h3>
+    <div class="thumbs">${imgs.length ? imgs.map((src, i) =>
+      `<span class="x"><img src="${src}"><button data-del="${d.key}:${i}" title="ลบรูปนี้">×</button></span>`).join('')
+      : `<span class="hint">${extra ? 'ไม่มี (ไม่ต้องใส่ถ้าไม่ได้ใช้ TOR พิเศษ)' : 'ยังไม่มีรูป'}</span>`}</div>
+    <div class="status">${imgs.length ? (extra ? `✓ ${imgs.length} หน้า พิมพ์ต่อท้ายเอกสารของคนนี้` : '✓ พร้อมพิมพ์') : d.hint}</div>
+    <label class="btn" style="display:inline-block;margin-top:6px">
+      ${imgs.length ? '+ เพิ่ม' : 'อัปโหลด'}${extra ? 'รูปหรือ PDF' : 'รูป'}
+      <input type="file" accept="${extra ? 'image/*,application/pdf' : 'image/*'}" multiple hidden data-up="${d.key}">
+    </label>
+  </div>`;
+}
+
 function renderDetail() {
   const el = $('#detail');
   const p = people.find(x => x.id === currentId);
@@ -326,22 +376,8 @@ function renderDetail() {
 
     <h2 style="margin-top:8px">สำเนาเอกสาร</h2>
     <p class="hint">ถ่ายรูปหรือสแกนเอกสารจริงแล้วอัปโหลดครั้งเดียว ระบบจำไว้ใช้ทุกเดือน</p>
-    <div class="docs">
-      ${DOCS.map(d => {
-        const imgs = p.docs[d.key] || [];
-        return `<div class="doc ${imgs.length ? 'has' : ''}">
-          <h3>${d.label}</h3>
-          <div class="thumbs">${imgs.length ? imgs.map((src, i) =>
-            `<span class="x"><img src="${src}"><button data-del="${d.key}:${i}" title="ลบรูปนี้">×</button></span>`).join('')
-            : '<span class="hint">ยังไม่มีรูป</span>'}</div>
-          <div class="status">${imgs.length ? '✓ พร้อมพิมพ์' : d.hint}</div>
-          <label class="btn" style="display:inline-block;margin-top:6px">
-            ${imgs.length ? '+ เพิ่มรูป' : 'อัปโหลดรูป'}
-            <input type="file" accept="image/*" multiple hidden data-up="${d.key}">
-          </label>
-        </div>`;
-      }).join('')}
-    </div>
+    <div class="docs">${DOCS.map(d => docTile(p, d)).join('')}</div>
+    ${docTile(p, EXTRA, true)}
     <div class="doc has" style="text-align:left">
       <h3>ใบบันทึกการปฏิบัติงาน</h3>
       <div class="status">✓ สร้างให้อัตโนมัติตามเดือนที่เลือก (เสาร์-อาทิตย์ ระบายเป็นวันหยุด)</div>
@@ -370,8 +406,13 @@ function renderDetail() {
     const files = [...inp.files];
     if (!files.length) return;
     const urls = [];
-    for (const f of files) { try { urls.push(await fileToDataURL(f)); } catch (e) { toast(f.name + ': ' + e.message); } }
-    p.docs[key] = [...p.docs[key], ...urls];
+    for (const f of files) {
+      try {
+        if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) urls.push(...await pdfToDataURLs(f));
+        else urls.push(await fileToDataURL(f));
+      } catch (e) { toast(f.name + ': ' + (e.message || e)); }
+    }
+    p.docs[key] = [...(p.docs[key] || []), ...urls];
     await dbPut(p); render();
   });
   el.querySelectorAll('button[data-del]').forEach(b => b.onclick = async () => {
@@ -451,6 +492,7 @@ async function printPeople(list) {
   for (const p of list) {
     for (const d of DOCS) if (p.docs[d.key]?.length) html += copyPage(p, d);
     html += workRecordPage(p, printMonth, printYear);
+    for (const src of p.docs.extra || []) html += `<section class="page"><div class="copy"><div class="imgs n1 xtra"><img src="${src}"></div></div></section>`;
   }
   if (!IN_CLAUDE) {
     const area = $('#printArea');
