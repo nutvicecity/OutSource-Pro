@@ -35,6 +35,14 @@
   .people .nm { flex: 1; }
   .people input[type=checkbox] { width: 20px; height: 20px; margin: 0; cursor: pointer; flex: none; }
   .selbar { display: flex; justify-content: space-between; font-size: 13px; margin-top: 8px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 12px; }
+  .chip { border: 1px solid var(--line); background: #fff; color: var(--ink); border-radius: 999px; padding: 6px 12px; cursor: pointer; font-size: 14px; min-height: 36px; }
+  .chip:hover { background: #f0f3f6; }
+  .chip.on { background: var(--brand); border-color: var(--brand); color: #fff; font-weight: 600; }
+  .chips.sm .chip { padding: 3px 10px; font-size: 13px; min-height: 30px; }
+  .people .ag { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
+  .people li.group { cursor: default; font-size: 13px; font-weight: 600; color: var(--muted); padding: 10px 4px 2px; }
+  .people li.group:hover { background: none; }
   .linkbtn { border: none; background: none; color: var(--brand); cursor: pointer; padding: 4px 0; font-size: 13px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
@@ -117,6 +125,7 @@
   <aside class="card">
     <h2>รายชื่อผู้รับจ้าง</h2>
     <button class="btn primary" id="btnAdd" style="width:100%">+ เพิ่มคน</button>
+    <div class="chips sm" id="agFilter" style="margin-top:12px"></div>
     <ul class="people" id="peopleList"></ul>
     <hr style="border:none;border-top:1px solid var(--line);margin:16px 0">
     <button class="btn" id="btnPrintEveryone" style="width:100%">พิมพ์ของทุกคน</button>
@@ -166,6 +175,8 @@ const DOCS = [
   { key: 'idcard', label: 'สำเนาบัตรประชาชน', hint: 'พิมพ์ขนาดเท่าบัตรจริง' },
   { key: 'bank', label: 'สำเนาหน้าแรก Book Bank', hint: 'หน้าที่มีชื่อและเลขบัญชี' },
 ];
+const AGENCIES = ['สป', 'ยุทธศาสฯ', 'กองการประปา', 'กองการศึกษา', 'กองสาธาฯ', 'กองสวัสดิการฯ', 'กองช่าง', 'กองคลัง'];
+let agFilter = ''; // '' = ทุกกอง
 const TH_MONTHS = ['มกราคม','กุมภาพันธ์','มีนาคม','เมษายน','พฤษภาคม','มิถุนายน','กรกฎาคม','สิงหาคม','กันยายน','ตุลาคม','พฤศจิกายน','ธันวาคม'];
 const TH_DAYS = ['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
 
@@ -233,27 +244,46 @@ function completeness(p) {
   return DOCS.filter(d => p.docs[d.key]?.length).length + 1; // +1 = ใบบันทึกฯ สร้างให้อัตโนมัติ
 }
 
+function visiblePeople() { return agFilter ? people.filter(p => p.agency === agFilter) : people; }
+
+function renderFilter() {
+  const count = a => people.filter(p => p.agency === a).length;
+  $('#agFilter').innerHTML = [['', `ทุกกอง (${people.length})`], ...AGENCIES.map(a => [a, `${a} (${count(a)})`])]
+    .map(([v, t]) => `<button class="chip ${agFilter === v ? 'on' : ''}" data-f="${esc(v)}">${esc(t)}</button>`).join('');
+  $('#agFilter').querySelectorAll('[data-f]').forEach(b => b.onclick = () => { agFilter = b.dataset.f; renderList(); });
+}
+
 function renderList() {
-  const ul = $('#peopleList');
-  if (!people.length) { ul.innerHTML = '<li class="hint" style="cursor:default">ยังไม่มีรายชื่อ</li>'; $('#btnPrintEveryone').textContent = 'พิมพ์ของทุกคน'; return; }
-  ul.innerHTML = people.map(p => `
+  renderFilter();
+  const ul = $('#peopleList'), btn = $('#btnPrintEveryone');
+  const vis = visiblePeople();
+  const row = p => `
     <li data-id="${p.id}" class="${p.id === currentId ? 'active' : ''}">
       <input type="checkbox" data-sel="${p.id}" ${selected.has(p.id) ? 'checked' : ''} title="เลือกเพื่อพิมพ์">
       <span class="nm">${esc(p.name || '(ยังไม่ใส่ชื่อ)')}</span>
       <span class="dots">${completeness(p)}/4</span>
-    </li>`).join('') + `<li class="selbar" style="cursor:default">
-      <button class="linkbtn" id="selAll">เลือกทั้งหมด</button>
+    </li>`;
+  let html;
+  if (!vis.length) html = `<li class="hint" style="cursor:default">${agFilter ? 'ยังไม่มีคนใน' + esc(agFilter) : 'ยังไม่มีรายชื่อ'}</li>`;
+  else if (agFilter) html = vis.map(row).join('');
+  else { // ทุกกอง: จัดกลุ่มตามกอง
+    const groups = [...AGENCIES, ''].map(a => [a, people.filter(p => (AGENCIES.includes(p.agency) ? p.agency : '') === a)]).filter(([, l]) => l.length);
+    html = groups.map(([a, l]) => `<li class="group">${esc(a || 'ยังไม่เลือกกอง')}</li>` + l.map(row).join('')).join('');
+  }
+  if (vis.length) html += `<li class="selbar" style="cursor:default">
+      <button class="linkbtn" id="selAll">เลือกทั้งหมด${agFilter ? 'ในกองนี้' : ''}</button>
       ${selected.size ? '<button class="linkbtn" id="selNone">ล้างที่เลือก</button>' : ''}</li>`;
+  ul.innerHTML = html;
   ul.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { currentId = li.dataset.id; render(); });
   ul.querySelectorAll('input[data-sel]').forEach(cb => {
     cb.onclick = e => e.stopPropagation();
     cb.onchange = () => { cb.checked ? selected.add(cb.dataset.sel) : selected.delete(cb.dataset.sel); renderList(); };
   });
-  $('#selAll').onclick = () => { people.forEach(p => selected.add(p.id)); renderList(); };
+  if ($('#selAll')) $('#selAll').onclick = () => { vis.forEach(p => selected.add(p.id)); renderList(); };
   if ($('#selNone')) $('#selNone').onclick = () => { selected.clear(); renderList(); };
   const n = people.filter(p => selected.has(p.id)).length;
-  $('#btnPrintEveryone').textContent = n ? `พิมพ์คนที่เลือก (${n} คน)` : 'พิมพ์ของทุกคน';
-  $('#btnPrintEveryone').classList.toggle('primary', n > 0);
+  btn.textContent = n ? `พิมพ์คนที่เลือก (${n} คน)` : agFilter ? `พิมพ์ทั้ง${agFilter} (${vis.length} คน)` : 'พิมพ์ของทุกคน';
+  btn.classList.toggle('primary', n > 0);
 }
 
 function monthOptions() {
@@ -284,10 +314,11 @@ function renderDetail() {
     </div>
 
     <h2>ข้อมูลผู้รับจ้าง</h2>
+    <div class="f" style="font-size:14px;color:var(--muted)">หน่วยงาน (กดเลือก)</div>
+    <div class="chips" id="agPick">${AGENCIES.map(a => `<button class="chip ${p.agency === a ? 'on' : ''}" data-ag="${esc(a)}">${esc(a)}</button>`).join('')}</div>
     <div class="row">
       <label class="f">ชื่อ-นามสกุล<input data-k="name" value="${esc(p.name)}" placeholder="นาย/นาง/นางสาว ..."></label>
       <label class="f">ตำแหน่ง / งานที่จ้าง<input data-k="position" value="${esc(p.position)}" placeholder="เช่น พนักงานธุรการ"></label>
-      <label class="f">หน่วยงาน<input data-k="agency" value="${esc(p.agency)}" placeholder="เช่น สำนักงาน..."></label>
       <label class="f">งานที่ปฏิบัติประจำวัน (เติมในใบบันทึกฯ)<input data-k="task" value="${esc(p.task)}" placeholder="เว้นว่างได้ ถ้าจะเขียนเอง"></label>
       <label class="f">ชื่อผู้ควบคุมงาน / ผู้ตรวจรับ<input data-k="supervisor" value="${esc(p.supervisor)}" placeholder="เว้นว่างได้"></label>
       <label class="f">ตำแหน่งผู้ควบคุมงาน<input data-k="supervisorPos" value="${esc(p.supervisorPos)}" placeholder="เว้นว่างได้"></label>
@@ -322,6 +353,11 @@ function renderDetail() {
     </div>`;
 
   // ฟิลด์ข้อความ: บันทึกอัตโนมัติ
+  el.querySelectorAll('[data-ag]').forEach(b => b.onclick = async () => {
+    p.agency = b.dataset.ag; await dbPut(p);
+    el.querySelectorAll('[data-ag]').forEach(x => x.classList.toggle('on', x === b));
+    renderList();
+  });
   el.querySelectorAll('input[data-k]').forEach(inp => {
     inp.oninput = () => { p[inp.dataset.k] = inp.value; saveSoon(p); if (inp.dataset.k === 'name') renderList(); };
   });
@@ -454,13 +490,15 @@ async function makePDF(html, list) {
 
 /* ================= ปุ่มด้านบน ================= */
 $('#btnAdd').onclick = async () => {
-  const p = newPerson(); await dbPut(p); people.push(p); currentId = p.id; render();
+  const p = newPerson(); if (agFilter) p.agency = agFilter; await dbPut(p); people.push(p); currentId = p.id; render();
   document.querySelector('input[data-k="name"]')?.focus();
 };
 $('#btnPrintEveryone').onclick = () => {
   if (!people.length) return toast('ยังไม่มีรายชื่อ');
   const picked = people.filter(p => selected.has(p.id));
-  printPeople(picked.length ? picked : people);
+  const list = picked.length ? picked : visiblePeople();
+  if (!list.length) return toast('ไม่มีคนในกองนี้');
+  printPeople(list);
 };
 $('#btnExport').onclick = async () => {
   const blob = new Blob([JSON.stringify({ app: 'outsource-pro', version: 1, people }, null, 0)], { type: 'application/json' });
