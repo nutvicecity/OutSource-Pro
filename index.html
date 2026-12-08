@@ -32,6 +32,10 @@
   .people li:hover { background: #f0f3f6; }
   .people li.active { background: #e7f0ff; font-weight: 600; }
   .people .dots { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .people .nm { flex: 1; }
+  .people input[type=checkbox] { width: 20px; height: 20px; margin: 0; cursor: pointer; flex: none; }
+  .selbar { display: flex; justify-content: space-between; font-size: 13px; margin-top: 8px; }
+  .linkbtn { border: none; background: none; color: var(--brand); cursor: pointer; padding: 4px 0; font-size: 13px; }
   .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
   @media (max-width: 600px) { .row { grid-template-columns: 1fr; } }
   label.f { display: block; font-size: 14px; color: var(--muted); margin-bottom: 10px; }
@@ -116,7 +120,7 @@
     <ul class="people" id="peopleList"></ul>
     <hr style="border:none;border-top:1px solid var(--line);margin:16px 0">
     <button class="btn" id="btnPrintEveryone" style="width:100%">พิมพ์ของทุกคน</button>
-    <p class="hint">พิมพ์เอกสาร 4 ชุดของทุกคนในรายชื่อรวดเดียว</p>
+    <p class="hint" id="selHint">ติ๊ก ☑ หน้าชื่อเพื่อเลือกเฉพาะบางคน ถ้าไม่ติ๊กเลยจะพิมพ์ของทุกคน</p>
   </aside>
 
   <!-- รายละเอียด -->
@@ -167,6 +171,7 @@ const TH_DAYS = ['อา.','จ.','อ.','พ.','พฤ.','ศ.','ส.'];
 
 let people = [];
 let currentId = null;
+const selected = new Set(); // คนที่ติ๊กเลือกไว้สำหรับพิมพ์หลายคน
 const now = new Date();
 let printMonth = now.getMonth(), printYear = now.getFullYear();
 
@@ -230,13 +235,25 @@ function completeness(p) {
 
 function renderList() {
   const ul = $('#peopleList');
-  if (!people.length) { ul.innerHTML = '<li class="hint" style="cursor:default">ยังไม่มีรายชื่อ</li>'; return; }
+  if (!people.length) { ul.innerHTML = '<li class="hint" style="cursor:default">ยังไม่มีรายชื่อ</li>'; $('#btnPrintEveryone').textContent = 'พิมพ์ของทุกคน'; return; }
   ul.innerHTML = people.map(p => `
     <li data-id="${p.id}" class="${p.id === currentId ? 'active' : ''}">
-      <span>${esc(p.name || '(ยังไม่ใส่ชื่อ)')}</span>
+      <input type="checkbox" data-sel="${p.id}" ${selected.has(p.id) ? 'checked' : ''} title="เลือกเพื่อพิมพ์">
+      <span class="nm">${esc(p.name || '(ยังไม่ใส่ชื่อ)')}</span>
       <span class="dots">${completeness(p)}/4</span>
-    </li>`).join('');
+    </li>`).join('') + `<li class="selbar" style="cursor:default">
+      <button class="linkbtn" id="selAll">เลือกทั้งหมด</button>
+      ${selected.size ? '<button class="linkbtn" id="selNone">ล้างที่เลือก</button>' : ''}</li>`;
   ul.querySelectorAll('li[data-id]').forEach(li => li.onclick = () => { currentId = li.dataset.id; render(); });
+  ul.querySelectorAll('input[data-sel]').forEach(cb => {
+    cb.onclick = e => e.stopPropagation();
+    cb.onchange = () => { cb.checked ? selected.add(cb.dataset.sel) : selected.delete(cb.dataset.sel); renderList(); };
+  });
+  $('#selAll').onclick = () => { people.forEach(p => selected.add(p.id)); renderList(); };
+  if ($('#selNone')) $('#selNone').onclick = () => { selected.clear(); renderList(); };
+  const n = people.filter(p => selected.has(p.id)).length;
+  $('#btnPrintEveryone').textContent = n ? `พิมพ์คนที่เลือก (${n} คน)` : 'พิมพ์ของทุกคน';
+  $('#btnPrintEveryone').classList.toggle('primary', n > 0);
 }
 
 function monthOptions() {
@@ -329,12 +346,12 @@ function renderDetail() {
   $('#btnPrint').onclick = () => printPeople([p]);
   $('#btnDelete').onclick = async () => {
     if (!await ask(`ลบ "${p.name || 'คนนี้'}" และรูปเอกสารทั้งหมด?`, 'ลบ')) return;
-    await dbDel(p.id); people = people.filter(x => x.id !== p.id); currentId = people[0]?.id ?? null; render();
+    await dbDel(p.id); selected.delete(p.id); people = people.filter(x => x.id !== p.id); currentId = people[0]?.id ?? null; render();
   };
 }
 
-let saveTimer;
-function saveSoon(p) { clearTimeout(saveTimer); saveTimer = setTimeout(() => dbPut(p), 300); }
+const saveTimers = {};
+function saveSoon(p) { clearTimeout(saveTimers[p.id]); saveTimers[p.id] = setTimeout(() => { delete saveTimers[p.id]; dbPut(p); }, 300); }
 
 function render() { renderList(); renderDetail(); }
 
@@ -442,7 +459,8 @@ $('#btnAdd').onclick = async () => {
 };
 $('#btnPrintEveryone').onclick = () => {
   if (!people.length) return toast('ยังไม่มีรายชื่อ');
-  printPeople(people);
+  const picked = people.filter(p => selected.has(p.id));
+  printPeople(picked.length ? picked : people);
 };
 $('#btnExport').onclick = async () => {
   const blob = new Blob([JSON.stringify({ app: 'outsource-pro', version: 1, people }, null, 0)], { type: 'application/json' });
